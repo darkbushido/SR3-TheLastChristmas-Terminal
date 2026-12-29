@@ -183,16 +183,37 @@ function show(name, row) {
 async function load(picture) {
   const { picture: id, key } = picture.dataset;
   try {
-    const bytes = await openPicture(await download(`pictures/${id}.bin`), key);
+    const bytes = await openPicture(await pictureFile(id), key);
     picture.addEventListener('load', () => URL.revokeObjectURL(picture.src), { once: true });
     picture.src = URL.createObjectURL(new Blob([bytes], { type: 'image/webp' }));
   } catch { /* the picture stays empty */ }
 }
 
-// The host sometimes leaves a download hanging, and a new try is usually quick. The last try may take as long as it needs.
+// Downloads each picture once, unless that fails.
+const files = new Map(); // picture ID => its download
+function pictureFile(id) {
+  if (!files.has(id)) {
+    files.set(id, download(`pictures/${id}.bin`).catch(error => {
+      files.delete(id);
+      throw error;
+    }));
+  }
+  return files.get(id);
+}
+
+// Gets the pictures of the well-known records before anyone asks, a few at a time. Never do this for found ones or the rest.
+async function fetchAhead(records) {
+  const ids = records.map(({ html }) => html.match(/data-picture="([^"]+)"/)?.[1]).filter(Boolean);
+  const next = async () => {
+    while (ids.length) await pictureFile(ids.shift()).catch(() => {});
+  };
+  await Promise.all([next(), next(), next(), next()]);
+}
+
+// The host sometimes leaves a download hanging, and a new try is usually quick. The last try gets more time.
 async function download(file, tries = 4) {
   try {
-    const answer = await fetch(file, tries > 1 ? { signal: AbortSignal.timeout(3000) } : {});
+    const answer = await fetch(file, { signal: AbortSignal.timeout(tries > 1 ? 3000 : 30_000) });
     if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
     return new Uint8Array(await answer.arrayBuffer());
   } catch (error) {
@@ -290,14 +311,18 @@ addEventListener('keydown', event => {
 const screen = document.getElementById('boot');
 if (screen) boot(screen);
 if (matchMedia('(hover: hover)').matches) input.focus();
+const wellKnown = [];
 for (const { heading, found } of data.listed) {
   const group = document.createElement('div');
   const title = document.createElement('h2');
   title.textContent = heading;
   group.append(title);
   finds.before(group);
-  for (const record of await openAll(data.records, found)) add(record, group);
+  const records = await openAll(data.records, found);
+  for (const record of records) add(record, group);
+  wellKnown.push(...records);
 }
+fetchAhead(wellKnown);
 for (const secret of remembered()) unlock(data, secret).then(records => records.forEach(record => add(record, finds)), () => {});
 </script>
 </body>
