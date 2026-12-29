@@ -183,12 +183,22 @@ function show(name, row) {
 async function load(picture) {
   const { picture: id, key } = picture.dataset;
   try {
-    const answer = await fetch(`pictures/${id}.bin`);
-    if (!answer.ok) return;
-    const bytes = await openPicture(new Uint8Array(await answer.arrayBuffer()), key);
+    const bytes = await openPicture(await download(`pictures/${id}.bin`), key);
     picture.addEventListener('load', () => URL.revokeObjectURL(picture.src), { once: true });
     picture.src = URL.createObjectURL(new Blob([bytes], { type: 'image/webp' }));
   } catch { /* the picture stays empty */ }
+}
+
+// The host sometimes leaves a download hanging, and a new try is usually quick. The last try may take as long as it needs.
+async function download(file, tries = 4) {
+  try {
+    const answer = await fetch(file, tries > 1 ? { signal: AbortSignal.timeout(3000) } : {});
+    if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
+    return new Uint8Array(await answer.arrayBuffer());
+  } catch (error) {
+    if (tries === 1) throw error;
+    return download(file, tries - 1);
+  }
 }
 
 // Puts a record in a list, unless it is in one already. Returns its name.
